@@ -1,28 +1,63 @@
+# Builds darner.exe from this repo (your fork) on whatever branch you run it from (pick main).
+#
+# Same build the repo's own script makes for "-Build release":
+#   cargo build --release --locked -p darner
+# (profile.release in Cargo.toml: fat LTO, 1 codegen unit; expect roughly 40-90 min on a GitHub runner).
+#
+# Put this file at .github/workflows/build-darner.yml in your fork, then Actions -> "Build darner.exe" -> Run workflow.
+# Use a PUBLIC fork: public repos get 4 vCPU / 16 GB runners, private ones only 2 vCPU / 8 GB, which may run out
+# of memory during the fat-LTO link.
 name: Build darner.exe
 
 on:
   workflow_dispatch:
 
+permissions:
+  contents: read
+
 jobs:
   build:
     runs-on: windows-latest
+    timeout-minutes: 300
+    env:
+      CARGO_TERM_COLOR: never
+      CARGO_INCREMENTAL: "0"
     steps:
-      - name: Checkout latest main
+      - name: Check out this repo
         uses: actions/checkout@v4
-        with:
-          repository: tyr0nsur/Darner
-          ref: main
 
-      # rust-toolchain.toml pins the version and target; rustup installs it on first cargo call.
+      # rust-toolchain.toml pins the Rust version and the x86_64-pc-windows-msvc target. Recent rustup no
+      # longer installs a pinned toolchain by itself, so do it explicitly (the fallback covers older rustup).
+      - name: Install pinned Rust toolchain
+        shell: pwsh
+        run: |
+          rustup toolchain install --profile minimal
+          if ($LASTEXITCODE -ne 0) {
+            rustup show
+            if ($LASTEXITCODE -ne 0) { throw "could not install the toolchain from rust-toolchain.toml" }
+          }
+          rustc --version --verbose
+          cargo --version
+
       - name: Build release
         shell: pwsh
-        run: cargo build --release
+        run: |
+          cargo build --release --locked -p darner
+          if ($LASTEXITCODE -ne 0) { throw "cargo build failed ($LASTEXITCODE)" }
 
-      - name: Hash
+      - name: Check and hash the exe
         shell: pwsh
-        run: Get-FileHash target\release\darner.exe -Algorithm SHA256
+        run: |
+          $exe = "target\release\darner.exe"
+          if (-not (Test-Path -LiteralPath $exe)) { throw "$exe was not produced" }
+          Get-Item $exe | Format-List Name, Length
+          $hash = (Get-FileHash $exe -Algorithm SHA256).Hash
+          "SHA-256: $hash"
+          "### darner.exe`nSHA-256: ``$hash```nCommit: ``$(git rev-parse HEAD)``" | Out-File -Append -Encoding utf8 $env:GITHUB_STEP_SUMMARY
 
-      - uses: actions/upload-artifact@v4
+      - name: Upload darner.exe
+        uses: actions/upload-artifact@v4
         with:
           name: darner-exe
           path: target/release/darner.exe
+          if-no-files-found: error
