@@ -1,0 +1,28 @@
+name: Build darner.exe
+
+on:
+  workflow_dispatch:
+
+jobs:
+  build:
+    runs-on: windows-latest
+    steps:
+      - name: Checkout latest main
+        uses: actions/checkout@v4
+        with:
+          repository: tyr0nsur/Darner
+          ref: main
+
+      # rust-toolchain.toml pins the version and target; rustup installs it on first cargo call.
+      - name: Build release
+        shell: pwsh
+        run: cargo build --release
+
+      - name: Hash
+        shell: pwsh
+        run: Get-FileHash target\release\darner.exe -Algorithm SHA256
+
+      - uses: actions/upload-artifact@v4
+        with:
+          name: darner-exe
+          path: target/release/darner.exe
